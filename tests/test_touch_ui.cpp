@@ -27,12 +27,12 @@ void check(bool condition, const char *what) {
 
 touch_ui::Config test_config() {
   touch_ui::Config config;
-  const std::uint32_t up = 1U << 0;
-  const std::uint32_t down = 1U << 1;
-  const std::uint32_t left = 1U << 2;
-  const std::uint32_t right = 1U << 3;
-  const std::uint32_t fire = 1U << 4;
-  const std::uint32_t interact = 1U << 5;
+  const std::uint32_t up = 1U << 0U;
+  const std::uint32_t down = 1U << 1U;
+  const std::uint32_t left = 1U << 2U;
+  const std::uint32_t right = 1U << 3U;
+  const std::uint32_t fire = 1U << 4U;
+  const std::uint32_t interact = 1U << 5U;
   config.controls = {
       {1, touch_ui::Placement::dpad_up, "direction_up", false, up},
       {2, touch_ui::Placement::dpad_down, "direction_down", false, down},
@@ -40,8 +40,8 @@ touch_ui::Config test_config() {
       {4, touch_ui::Placement::dpad_right, "direction_right", false, right},
       {5, touch_ui::Placement::action_primary, "attack", true, fire},
       {6, touch_ui::Placement::action_secondary, "use", true, interact},
-      {7, touch_ui::Placement::top_right, "pause", true, 1U << 6},
-      {8, touch_ui::Placement::top_left, "camera", true, 1U << 7},
+      {7, touch_ui::Placement::top_right, "pause", true, 1U << 6U},
+      {8, touch_ui::Placement::top_left, "camera", true, 1U << 7U},
   };
   return config;
 }
@@ -62,7 +62,7 @@ void layout_stays_inside_the_safe_area_and_scales_with_the_surface() {
   // that takes over the short side. Asserting the clamp's literals here would
   // make every sizing change a test change.
   const float short_side =
-      std::min(phone_landscape().output_width, phone_landscape().output_height);
+      static_cast<float>(std::min(phone_landscape().output_width, phone_landscape().output_height));
   check(phone.unit >= 44.0F, "a control is at least a finger's width");
   check(phone.unit <= short_side * 0.25F, "the controls do not take over the screen");
   check(phone.visuals.size() == 8, "every configured control draws once");
@@ -173,6 +173,68 @@ void actions_are_reference_counted_across_two_fingers() {
   controls.handle_event(lift);
   check(transitions.size() == 2 && transitions[1] == std::make_pair(1U, false),
         "the action releases when the last finger lifts");
+}
+
+using Transitions = std::vector<std::pair<std::uint32_t, bool>>;
+
+void a_thumb_slides_between_directions() {
+  constexpr std::uint32_t kUp = 1U << 0U;
+  constexpr std::uint32_t kDown = 1U << 1U;
+  constexpr std::uint32_t kLeft = 1U << 2U;
+  constexpr std::uint32_t kRight = 1U << 3U;
+  constexpr std::uint32_t kFire = 1U << 4U;
+  Transitions seen;
+  touch_ui::Controls controls(test_config(), [&seen](std::uint32_t action, bool down) {
+    seen.emplace_back(action, down);
+  });
+  controls.set_geometry(phone_landscape());
+  const touch_ui::Rect pad = controls.layout().dpad;
+  // Position in the pad's own cells: (0, 0) is the dead centre, 1 the next cell.
+  const auto send = [&](Uint32 type, touch_ui::Point cell) {
+    SDL_Event event{};
+    event.type = type;
+    event.tfinger.fingerID = 1;
+    const float unit = pad.width() / 3.0F;
+    event.tfinger.x = (pad.left + pad.width() * 0.5F + cell.x * unit) / 2400.0F;
+    event.tfinger.y = (pad.top + pad.height() * 0.5F + cell.y * unit) / 1080.0F;
+    seen.clear();
+    check(controls.handle_event(event), "a steering finger is claimed");
+    return seen;
+  };
+
+  check(send(SDL_EVENT_FINGER_DOWN, {1.0F, 0.0F}) == Transitions{{kRight, true}}, "right presses");
+  check(send(SDL_EVENT_FINGER_MOTION, {1.0F, 1.0F}) == Transitions{{kDown, true}},
+        "right to down-right adds down and keeps right");
+  check(send(SDL_EVENT_FINGER_MOTION, {0.0F, 1.0F}) == Transitions{{kRight, false}},
+        "down-right to down lets right go");
+  check(send(SDL_EVENT_FINGER_MOTION, {0.0F, 0.0F}).empty(), "the dead centre keeps the direction");
+  check(send(SDL_EVENT_FINGER_MOTION, {-1.0F, 0.0F}) == Transitions{{kDown, false}, {kLeft, true}},
+        "one direction goes before the other comes, in one event");
+  check(send(SDL_EVENT_FINGER_MOTION, {-5.0F, 0.5F}).empty(), "off the pad the angle still steers");
+  check(send(SDL_EVENT_FINGER_MOTION, {0.2F, -4.0F}) == Transitions{{kLeft, false}, {kUp, true}},
+        "off the pad the direction still changes");
+  check(send(SDL_EVENT_FINGER_MOTION, {11.0F, 0.0F}) == Transitions{{kUp, false}, {kRight, true}},
+        "a steering finger over the buttons stays a direction");
+  check(send(SDL_EVENT_FINGER_UP, {11.0F, 0.0F}) == Transitions{{kRight, false}},
+        "lifting releases what is held");
+
+  check(send(SDL_EVENT_FINGER_DOWN, {0.0F, 0.0F}).empty(), "the dead centre alone is no direction");
+  check(send(SDL_EVENT_FINGER_MOTION, {1.0F, 1.0F}).size() == 2,
+        "a thumb steers out of the centre");
+  check(send(SDL_EVENT_FINGER_UP, {1.0F, 1.0F}).size() == 2, "a diagonal releases both");
+
+  const auto fire = std::find_if(controls.layout().zones.begin(), controls.layout().zones.end(),
+                                 [](const touch_ui::Zone &zone) {
+                                   return zone.actions == kFire;
+                                 });
+  const float unit = pad.width() / 3.0F;
+  const float column = (fire->bounds.left + unit * 0.5F - pad.left) / unit - 1.5F;
+  const float row = (fire->bounds.top + unit * 0.5F - pad.top) / unit - 1.5F;
+  check(send(SDL_EVENT_FINGER_DOWN, {column, row}) == Transitions{{kFire, true}},
+        "a button presses");
+  check(send(SDL_EVENT_FINGER_MOTION, {1.0F, 0.0F}).empty(), "a button's finger never steers");
+  check(send(SDL_EVENT_FINGER_UP, {1.0F, 0.0F}) == Transitions{{kFire, false}},
+        "a button releases");
 }
 
 void a_touch_outside_the_controls_is_not_a_game_click() {
@@ -366,6 +428,7 @@ int main() {
   layout_stays_inside_the_safe_area_and_scales_with_the_surface();
   a_diagonal_cell_asserts_both_directions();
   actions_are_reference_counted_across_two_fingers();
+  a_thumb_slides_between_directions();
   a_touch_outside_the_controls_is_not_a_game_click();
   a_full_controller_layout_does_not_overlap();
   the_controls_are_drawn_into_the_frame();

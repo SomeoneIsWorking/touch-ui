@@ -13,7 +13,9 @@ It owns three things a port should not re-implement:
   While the overlay is visible it consumes the touch, because a tap that also
   reaches the game is a click, and in a game that click fires the player's
   weapon. Actions are reference counted, so two fingers on one arrow keep it
-  held until the last one lifts.
+  held until the last one lifts. A thumb on the d-pad steers without lifting:
+  sliding changes direction, a diagonal keeps the direction it shares, and off
+  the pad its angle from the centre decides.
 - **Crisp art.** Buttons are the shared `port-assets` touch-control SVG set,
   embedded at build time and rasterised at the size actually drawn. A title
   draws them after its frame at output resolution, so a 3x display gets 3x the
@@ -64,7 +66,7 @@ from its gamepad events and the second happens on the next touch.
 `uv run --frozen python tools/verify.py` runs Python lint, the CMake build,
 clang-tidy against the real compile database, and the CTest suite: placement
 inside the safe area in both orientations, diagonal cells, reference-counted
-actions across two fingers, touch claiming and controller-visibility policy, and
+actions across two fingers, sliding on the d-pad, touch claiming and controller-visibility policy, and
 a rendered frame captured from the real SDL renderer so a change that stops
 drawing fails.
 

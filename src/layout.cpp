@@ -147,7 +147,8 @@ Layout make_layout(const Config &config, const Geometry &geometry) {
                           : static_cast<std::uint32_t>(kCornerIdBase + cell.row * 3 + cell.column);
     const Rect bounds = rect_at(dpad_left + static_cast<float>(cell.column) * unit,
                                 dpad_top + static_cast<float>(cell.row) * unit, unit);
-    layout.zones.push_back(Zone{id, bounds, actions});
+    layout.zones.push_back(Zone{id, bounds, actions, true});
+    layout.dpad = rect_at(dpad_left, dpad_top, unit * 3.0F);
   }
 
   const float buttons_width = unit * 3.2F;
@@ -203,7 +204,7 @@ Layout make_layout(const Config &config, const Geometry &geometry) {
       break;
     }
     }
-    layout.zones.push_back(Zone{control.id, bounds, control.actions});
+    layout.zones.push_back(Zone{control.id, bounds, control.actions, false});
     layout.visuals.push_back(
         Visual{control.id, bounds, control.icon, control.disc, control.actions});
   }

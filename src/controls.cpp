@@ -7,6 +7,8 @@
 //      game, because a tap that is also a click fires the player's weapon.
 //   2. Actions are reference counted. Two fingers on one arrow keep it held
 //      until the last finger lifts, instead of releasing on the first lift.
+//      Each action bit is counted by itself, so a thumb sliding from right to
+//      down-right keeps right held.
 //
 // The art is the shared port-assets SVG set, embedded at build time and
 // rasterised at the size actually drawn, so a phone at 3x gets 3x the pixels
@@ -183,6 +185,8 @@ struct Controls::Impl {
   Geometry geometry;
   std::unordered_map<std::uint32_t, int> action_references;
   std::unordered_map<std::int64_t, Captured> captured;
+  // Fingers that landed on the d-pad, and the directions each one holds.
+  std::unordered_map<std::int64_t, std::uint32_t> steering;
   std::unordered_map<std::string, Glyph> glyphs;
   std::unordered_map<SDL_Renderer *, std::unique_ptr<RendererPainter>> renderer_painters;
   PointerState pointer_state;
@@ -218,14 +222,61 @@ struct Controls::Impl {
     return false;
   }
 
-  void set_action(std::uint32_t action, bool down) {
-    int &references = action_references[action];
-    const bool was_down = references > 0;
-    references = down ? references + 1 : std::max(0, references - 1);
-    const bool is_down = references > 0;
-    if (was_down != is_down && actions) {
-      actions(action, is_down);
+  void set_actions(std::uint32_t mask, bool down) {
+    for (; mask != 0U; mask &= mask - 1U) {
+      const std::uint32_t action = mask & (~mask + 1U);
+      int &references = action_references[action];
+      const bool was_down = references > 0;
+      references = down ? references + 1 : std::max(0, references - 1);
+      const bool is_down = references > 0;
+      if (was_down != is_down && actions) {
+        actions(action, is_down);
+      }
     }
+  }
+
+  [[nodiscard]] bool on_dpad(Point point) const {
+    const Rect &pad = layout.dpad;
+    return shows_controls() && pad.width() > 0.0F && point.x >= pad.left && point.x <= pad.right &&
+           point.y >= pad.top && point.y <= pad.bottom;
+  }
+
+  // The directions a steering finger asks for. Off the pad it counts as the
+  // rim cell it points at from the centre; in the dead centre, as `last`.
+  [[nodiscard]] std::uint32_t directions_at(Point point, std::uint32_t last) const {
+    const Rect &pad = layout.dpad;
+    const float half = pad.width() * 0.5F;
+    const float x = (point.x - pad.left - half) / half;
+    const float y = (point.y - pad.top - half) / half;
+    constexpr float kCentre = 1.0F / 3.0F;
+    const float reach = std::max(std::abs(x), std::abs(y));
+    if (reach <= kCentre) {
+      return last;
+    }
+    const float scale = reach > 1.0F ? 1.0F / reach : 1.0F;
+    const auto cell = [half, scale](float offset) {
+      const float inside = offset * scale;
+      const float centre = inside < -kCentre ? -2.0F : (inside > kCentre ? 2.0F : 0.0F);
+      return half + centre * half * kCentre;
+    };
+    const Point middle{pad.left + cell(x), pad.top + cell(y)};
+    for (const Zone &zone_entry : layout.zones) {
+      const Rect &bounds = zone_entry.bounds;
+      if (zone_entry.direction && middle.x > bounds.left && middle.x < bounds.right &&
+          middle.y > bounds.top && middle.y < bounds.bottom) {
+        return zone_entry.actions & ~unavailable;
+      }
+    }
+    return 0U;
+  }
+
+  void steer(std::int64_t finger, Point point) {
+    std::uint32_t &held = steering[finger];
+    const std::uint32_t wanted = directions_at(point, held);
+    const std::uint32_t previous = held;
+    held = wanted;
+    set_actions(previous & ~wanted, false);
+    set_actions(wanted & ~previous, true);
   }
 
   void release_all() {
@@ -248,6 +299,7 @@ struct Controls::Impl {
       entry.second.active = false;
     }
     captured.clear();
+    steering.clear();
     router.cancel();
     if (pointer_state.active) {
       pointer_state.active = false;
@@ -270,6 +322,9 @@ struct Controls::Impl {
     std::vector<lucent::touch::Zone> zones;
     zones.reserve(layout.zones.size());
     for (const Zone &zone_entry : layout.zones) {
+      if (zone_entry.direction) {
+        continue; // steer() owns the d-pad's fingers
+      }
       const bool offered = shows_controls() && (zone_entry.actions & unavailable) == 0U;
       /* A negative priority tells the router not to capture this zone at all,
        * which is how a hidden or unavailable control stops claiming touches. */
@@ -289,14 +344,14 @@ struct Controls::Impl {
       }
       if (event.phase == lucent::touch::Phase::began) {
         captured[event.contact_id] = Captured{event.zone_id, true};
-        set_action(zone_entry->actions, true);
+        set_actions(zone_entry->actions, true);
       } else if (event.phase == lucent::touch::Phase::ended ||
                  event.phase == lucent::touch::Phase::canceled) {
         const auto found = captured.find(event.contact_id);
         if (found != captured.end() && found->second.active) {
           found->second.active = false;
           captured.erase(found);
-          set_action(zone_entry->actions, false);
+          set_actions(zone_entry->actions, false);
         }
       }
     }
@@ -357,7 +412,11 @@ struct Controls::Impl {
         return true;
       }
     }
-    return false;
+    const Zone *zone_entry = zone(id);
+    return zone_entry != nullptr && zone_entry->direction &&
+           std::any_of(steering.begin(), steering.end(), [zone_entry](const auto &entry) {
+             return (entry.second & zone_entry->actions) != 0U;
+           });
   }
 };
 
@@ -396,6 +455,10 @@ bool Controls::handle_event(const SDL_Event &event) {
   const auto finger = static_cast<std::int64_t>(event.tfinger.fingerID);
   if (event.type == SDL_EVENT_FINGER_DOWN) {
     note_touch_input();
+    if (impl_->on_dpad({x, y})) {
+      impl_->steer(finger, {x, y});
+      return true;
+    }
     if (impl_->point_in_control(x, y)) {
       impl_->route(lucent::touch::Contact{finger, {x, y}, lucent::touch::Phase::began});
       return true;
@@ -405,6 +468,16 @@ bool Controls::handle_event(const SDL_Event &event) {
     if (!impl_->pointer_state.active) {
       impl_->pointer_state = PointerState{finger, Point{x, y}, true};
       impl_->pointer_sink_emit(Point{x, y}, 1);
+    }
+    return true;
+  }
+  if (const auto steering = impl_->steering.find(finger); steering != impl_->steering.end()) {
+    if (event.type == SDL_EVENT_FINGER_MOTION) {
+      impl_->steer(finger, {x, y});
+    } else {
+      const std::uint32_t held = steering->second;
+      impl_->steering.erase(steering);
+      impl_->set_actions(held, false);
     }
     return true;
   }

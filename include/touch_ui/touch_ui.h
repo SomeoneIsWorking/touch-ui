@@ -121,6 +121,8 @@ struct Zone {
   std::uint32_t id = 0;
   Rect bounds{};
   std::uint32_t actions = 0;
+  // One of the d-pad's cells: a finger steers through these without lifting.
+  bool direction = false;
 };
 
 struct Visual {
@@ -134,6 +136,8 @@ struct Visual {
 struct Layout {
   std::vector<Zone> zones;
   std::vector<Visual> visuals;
+  // The whole d-pad, its dead centre included; empty without direction controls.
+  Rect dpad{};
   float unit = 0.0F;
 };
 
@@ -141,7 +145,8 @@ struct Layout {
 // lets a test check that zones and visuals agree.
 [[nodiscard]] Layout make_layout(const Config &config, const Geometry &geometry);
 
-// Action transitions the title applies, and pointer positions it may use for
+// Action transitions the title applies, always one action bit at a time (a
+// diagonal is two transitions), and pointer positions it may use for
 // drag gestures. `state` is 1 on press, 0 on release, -1 while moving.
 using ActionSink = std::function<void(std::uint32_t action, bool down)>;
 using PointerSink = std::function<void(Point position, int state)>;
@@ -189,6 +194,10 @@ public:
   // True when the event belonged to the controls. A touch that begins inside a
   // control is claimed by it: the same finger can never also reach the game as
   // a tap, and a drag that leaves the button keeps feeding that control.
+  // A finger that lands on the d-pad steers until it lifts: sliding changes the
+  // direction, the dead centre keeps the last one, and off the pad its angle
+  // from the centre decides. It never becomes a button, nor a button's finger a
+  // direction.
   bool handle_event(const SDL_Event &event);
 
   // Actions the controls must not offer (a scheme that has no such input).

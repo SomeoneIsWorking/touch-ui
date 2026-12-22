@@ -19,6 +19,7 @@ are the next consumer to migrate.
 | --- | --- | --- | --- | --- |
 | S001 | Controls are placed inside the safe area at a size derived from the surface and display scale | verified | `layout_stays_inside_the_safe_area_and_scales_with_the_surface` (landscape, portrait, insets); drawn capture at 2400x1080 | G001 |
 | S002 | A diagonal press asserts both directions from one hit region | verified | `a_diagonal_cell_asserts_both_directions`; eight direction cells | G001 |
+| S009 | A thumb slides between directions without lifting, and keeps the one a diagonal shares | verified | `a_thumb_slides_between_directions` | G001 |
 | S003 | A touch inside a control is claimed and never also reaches the game | verified | `a_touch_outside_the_controls_is_not_a_game_click`, plus Benefactor's Android run with SDL touch-to-mouse synthesis disabled | G001 |
 | S004 | Two fingers on one control hold it until the last lifts | verified | `actions_are_reference_counted_across_two_fingers` | G001 |
 | S005 | The overlay steps aside while a controller is used and returns on the next touch | verified | `a_touch_outside_the_controls_is_not_a_game_click` (visibility policy) | G001 |
