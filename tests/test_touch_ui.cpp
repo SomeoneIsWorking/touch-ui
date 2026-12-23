@@ -237,6 +237,57 @@ void a_thumb_slides_between_directions() {
         "a button releases");
 }
 
+void withdrawing_a_control_leaves_the_other_fingers_alone() {
+  constexpr std::uint32_t kRight = 1U << 3U;
+  constexpr std::uint32_t kFire = 1U << 4U;
+  constexpr std::uint32_t kInteract = 1U << 5U;
+  Transitions seen;
+  touch_ui::Controls controls(test_config(), [&seen](std::uint32_t action, bool down) {
+    seen.emplace_back(action, down);
+  });
+  controls.set_geometry(phone_landscape());
+  struct Press {
+    SDL_FingerID finger;
+    std::uint32_t action;
+  };
+  const auto touch = [&](Uint32 type, Press press) {
+    for (const touch_ui::Zone &zone : controls.layout().zones) {
+      if (zone.actions == press.action) {
+        SDL_Event event{};
+        event.type = type;
+        event.tfinger.fingerID = press.finger;
+        event.tfinger.x = (zone.bounds.left + zone.bounds.right) * 0.5F / 2400.0F;
+        event.tfinger.y = (zone.bounds.top + zone.bounds.bottom) * 0.5F / 1080.0F;
+        seen.clear();
+        controls.handle_event(event);
+        return seen;
+      }
+    }
+    check(false, "the zone exists");
+    return seen;
+  };
+  const auto withdraw = [&](std::uint32_t actions) {
+    seen.clear();
+    controls.set_unavailable_actions(actions);
+    return seen;
+  };
+
+  touch(SDL_EVENT_FINGER_DOWN, {1, kRight});
+  touch(SDL_EVENT_FINGER_DOWN, {2, kFire});
+  check(withdraw(kInteract).empty(), "a finger on another control keeps its hold");
+  check(withdraw(0U).empty(), "so it does when the control comes back");
+  check(withdraw(kFire) == Transitions{{kFire, false}}, "a withdrawn control lets go");
+  check(touch(SDL_EVENT_FINGER_UP, {2, kFire}).empty(),
+        "and lifting that finger does nothing more");
+  check(withdraw(kFire | kRight) == Transitions{{kRight, false}}, "a withdrawn direction lets go");
+  check(withdraw(0U).empty(), "a control that comes back is not pressed by itself");
+  check(touch(SDL_EVENT_FINGER_MOTION, {1, kRight}) == Transitions{{kRight, true}},
+        "the thumb still on the pad steers again");
+  check(touch(SDL_EVENT_FINGER_UP, {1, kRight}) == Transitions{{kRight, false}}, "and lifts");
+  check(touch(SDL_EVENT_FINGER_DOWN, {3, kFire}) == Transitions{{kFire, true}},
+        "the button presses again");
+}
+
 void a_touch_outside_the_controls_is_not_a_game_click() {
   std::vector<std::pair<float, float>> pointers;
   touch_ui::Controls controls(test_config(), [](std::uint32_t, bool) {
@@ -429,6 +480,7 @@ int main() {
   a_diagonal_cell_asserts_both_directions();
   actions_are_reference_counted_across_two_fingers();
   a_thumb_slides_between_directions();
+  withdrawing_a_control_leaves_the_other_fingers_alone();
   a_touch_outside_the_controls_is_not_a_game_click();
   a_full_controller_layout_does_not_overlap();
   the_controls_are_drawn_into_the_frame();

@@ -200,7 +200,9 @@ public:
   // direction.
   bool handle_event(const SDL_Event &event);
 
-  // Actions the controls must not offer (a scheme that has no such input).
+  // Actions the controls must not offer: a scheme that has no such input, or a
+  // screen where the action does nothing. A finger on a control that stays
+  // offered keeps its hold when the set changes.
   void set_unavailable_actions(std::uint32_t actions);
 
   // Overlay visibility. Disabled controls neither draw nor consume input; the

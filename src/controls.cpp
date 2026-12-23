@@ -279,6 +279,25 @@ struct Controls::Impl {
     set_actions(wanted & ~previous, true);
   }
 
+  // Lets go of `withdrawn` only: a finger on a control that stays keeps its hold.
+  void release_actions(std::uint32_t withdrawn) {
+    for (auto entry = captured.begin(); entry != captured.end();) {
+      const Zone *held = zone(entry->second.zone_id);
+      if (held != nullptr && (held->actions & withdrawn) != 0U) {
+        const std::uint32_t mask = held->actions;
+        entry = captured.erase(entry);
+        set_actions(mask, false);
+      } else {
+        ++entry;
+      }
+    }
+    for (auto &[finger, held] : steering) {
+      const std::uint32_t lost = held & withdrawn;
+      held &= ~withdrawn;
+      set_actions(lost, false);
+    }
+  }
+
   void release_all() {
     const std::vector<std::uint32_t> held = [this] {
       std::vector<std::uint32_t> bits;
@@ -504,8 +523,9 @@ void Controls::set_unavailable_actions(std::uint32_t actions) {
   if (impl_->unavailable == actions) {
     return;
   }
+  const std::uint32_t withdrawn = actions & ~impl_->unavailable;
   impl_->unavailable = actions;
-  impl_->release_all();
+  impl_->release_actions(withdrawn);
   impl_->rebuild_layout();
 }
 
