@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -85,22 +86,47 @@ enum class Placement : std::uint8_t {
   top_centre,
 };
 
+// A place of the title's own, or the player's: the control's centre, in control
+// units inwards from a corner of the safe area's thumb margin, and its size in units.
+enum class Anchor : std::uint8_t { bottom_left, bottom_right, top_left, top_right };
+struct Spot {
+  Anchor anchor = Anchor::bottom_right;
+  float x = 0.0F;
+  float y = 0.0F;
+  float size = 1.0F;
+};
+
 // One control the title asks for.
 //   - `id` is the title's own identifier (any value; only uniqueness matters).
 //   - `icon` names a glyph in port-assets' touch-controls set.
 //   - `disc` draws a generated circular backing behind the glyph. The direction
 //     glyphs carry their own button shape; the action glyphs are silhouettes.
 //   - `actions` are the title's action bits this control asserts while held.
+//   - `spot` places it instead of `placement`.
+//   - `look`: the finger that holds it also drags the view (a Config with `look`).
+//   - `latch`: a tap holds it until the next tap; a longer press lets go with the finger.
+//   - `hidden`: the player took it off; only editing shows it.
 struct Control {
   std::uint32_t id = 0;
   Placement placement = Placement::action_primary;
   std::string icon;
   bool disc = true;
   std::uint32_t actions = 0;
+  std::optional<Spot> spot{};
+  bool look = false;
+  bool latch = false;
+  bool hidden = false;
 };
 
 struct Config {
   std::vector<Control> controls;
+  // An analog stick for the left thumb: it centres where the finger lands in the lower left of the
+  // surface, and rests drawn here.
+  std::optional<Spot> stick{};
+  // A finger outside the controls and the stick drags the view instead of being a pointer.
+  bool look = false;
+  // The player's size for every control.
+  float scale = 1.0F;
   // Extra space between a control and the safe-area edge, as a fraction of the
   // control unit. Zero keeps the default thumb margin.
   float edge_fraction = 0.32F;
@@ -131,6 +157,7 @@ struct Visual {
   std::string icon;
   bool disc = true;
   std::uint32_t actions = 0;
+  bool hidden = false;
 };
 
 struct Layout {
@@ -138,6 +165,9 @@ struct Layout {
   std::vector<Visual> visuals;
   // The whole d-pad, its dead centre included; empty without direction controls.
   Rect dpad{};
+  // The stick at rest, and where a finger starts it; empty without one.
+  Rect stick{};
+  Rect stick_area{};
   float unit = 0.0F;
 };
 
@@ -150,6 +180,12 @@ struct Layout {
 // drag gestures. `state` is 1 on press, 0 on release, -1 while moving.
 using ActionSink = std::function<void(std::uint32_t action, bool down)>;
 using PointerSink = std::function<void(Point position, int state)>;
+// The stick's deflection, each axis -1..1, right and down positive; zero when let go.
+using StickSink = std::function<void(Point deflection)>;
+// How far a finger dragged the view, in heights of the surface, right and down positive.
+using LookSink = std::function<void(Point drag)>;
+// The player moved a control or took it off or put it back.
+using EditSink = std::function<void(const Control &control)>;
 
 // One corner of a drawn triangle, in output pixels. Colours are straight
 // (not premultiplied) alpha; `uv` addresses the image the triangles sample.
@@ -188,6 +224,18 @@ public:
   Controls &operator=(const Controls &) = delete;
 
   void set_pointer_sink(PointerSink sink);
+  void set_stick_sink(StickSink sink);
+  void set_look_sink(LookSink sink);
+  // Another set of controls (a title change, the player's own places); lets go of everything held.
+  void set_config(Config config);
+  void set_scale(float scale);
+
+  // The player arranges the controls: a drag moves one, a tap takes it off or puts it back, and the
+  // check mark at the top ends it. Nothing reaches the title meanwhile. The d-pad and the stick
+  // stay where they are.
+  void begin_edit(EditSink sink);
+  void end_edit();
+  [[nodiscard]] bool editing() const;
   void set_geometry(const Geometry &geometry);
   [[nodiscard]] const Layout &layout() const;
 

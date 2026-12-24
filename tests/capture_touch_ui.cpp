@@ -26,6 +26,72 @@ touch_ui::Config capture_config() {
   return config;
 }
 
+// A shooter's: a stick, a camera drag, and its own places for the right thumb.
+touch_ui::Config shooter_config() {
+  using touch_ui::Anchor;
+  using touch_ui::Placement;
+  constexpr Placement kUnused = Placement::action_primary;
+  touch_ui::Config config;
+  config.stick = touch_ui::Spot{Anchor::bottom_left, 1.7F, 1.6F, 2.7F};
+  config.look = true;
+  config.controls = {
+      {.id = 1,
+       .placement = kUnused,
+       .icon = "fire",
+       .actions = 1U << 0,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 1.1F, 1.75F, 1.5F},
+       .look = true},
+      {.id = 2,
+       .placement = kUnused,
+       .icon = "target",
+       .actions = 1U << 1,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 0.7F, 3.2F, 1.15F},
+       .look = true,
+       .latch = true},
+      {.id = 3,
+       .placement = kUnused,
+       .icon = "use",
+       .actions = 1U << 2,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 2.55F, 1.75F, 1.0F}},
+      {.id = 4,
+       .placement = kUnused,
+       .icon = "crouch",
+       .actions = 1U << 3,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 2.15F, 0.55F, 1.0F}},
+      {.id = 5,
+       .placement = kUnused,
+       .icon = "sword",
+       .actions = 1U << 4,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 2.05F, 2.95F, 1.0F}},
+      {.id = 6,
+       .placement = kUnused,
+       .icon = "shield",
+       .actions = 1U << 5,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 3.35F, 0.7F, 1.0F}},
+      {.id = 7,
+       .placement = kUnused,
+       .icon = "lock_on",
+       .actions = 1U << 6,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 0.55F, 4.45F, 1.0F}},
+      {.id = 8,
+       .placement = kUnused,
+       .icon = "swap",
+       .actions = 1U << 7,
+       .spot = touch_ui::Spot{Anchor::bottom_right, 1.85F, 4.15F, 1.0F}},
+      {.id = 9,
+       .placement = kUnused,
+       .icon = "bag",
+       .actions = 1U << 8,
+       .spot = touch_ui::Spot{Anchor::top_left, 1.6F, 0.4F, 0.8F}},
+      {.id = 10,
+       .placement = kUnused,
+       .icon = "pause",
+       .actions = 1U << 9,
+       .spot = touch_ui::Spot{Anchor::top_left, 0.4F, 0.4F, 0.8F}},
+  };
+  return config;
+}
+
 void paint_backdrop(SDL_Renderer *renderer, int width, int height) {
   // A stand-in for a game frame: a sky-ish gradient with a ground band, so the
   // controls are judged over something other than flat black.
@@ -45,8 +111,9 @@ void paint_backdrop(SDL_Renderer *renderer, int width, int height) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc != 5) {
-    std::fprintf(stderr, "usage: capture_touch_ui <png> <width> <height> <scale>\n");
+  if (argc < 5) {
+    std::fprintf(stderr,
+                 "usage: capture_touch_ui <bmp> <width> <height> <scale> [shooter [edit]]\n");
     return 2;
   }
   const int width = std::atoi(argv[2]);
@@ -61,20 +128,23 @@ int main(int argc, char **argv) {
     return 1;
   }
   SDL_Surface *surface = SDL_CreateSurface(width, height, SDL_PIXELFORMAT_ARGB8888);
-  SDL_Renderer *renderer =
-      surface != nullptr ? SDL_CreateSoftwareRenderer(surface) : nullptr;
+  SDL_Renderer *renderer = surface != nullptr ? SDL_CreateSoftwareRenderer(surface) : nullptr;
   if (renderer == nullptr) {
     std::fprintf(stderr, "capture: no renderer: %s\n", SDL_GetError());
     return 1;
   }
-  touch_ui::Controls controls(capture_config(), [](std::uint32_t, bool) {});
+  touch_ui::Controls controls(argc > 5 ? shooter_config() : capture_config(),
+                              [](std::uint32_t, bool) {
+                              });
   touch_ui::Geometry geometry;
   geometry.output_width = width;
   geometry.output_height = height;
   geometry.display_scale = scale;
-  geometry.safe = touch_ui::Rect{0.0F, 0.0F, static_cast<float>(width),
-                                 static_cast<float>(height)};
+  geometry.safe = touch_ui::Rect{0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height)};
   controls.set_geometry(geometry);
+  if (argc > 6) {
+    controls.begin_edit({});
+  }
 
   paint_backdrop(renderer, width, height);
   controls.present(renderer);

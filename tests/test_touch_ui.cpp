@@ -5,6 +5,7 @@
 #include "touch_ui/touch_ui.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -471,6 +472,89 @@ void a_full_controller_layout_does_not_overlap() {
   }
 }
 
+SDL_Event finger_at(SDL_EventType type, SDL_FingerID finger, float x, float y, std::uint64_t ms) {
+  SDL_Event event{};
+  event.type = type;
+  event.tfinger.fingerID = finger;
+  event.tfinger.timestamp = ms * 1'000'000U;
+  event.tfinger.x = x / 2400.0F;
+  event.tfinger.y = y / 1080.0F;
+  return event;
+}
+
+void a_shooters_controls_stick_look_latch_and_move() {
+  using touch_ui::Anchor;
+  touch_ui::Config config;
+  config.stick = touch_ui::Spot{Anchor::bottom_left, 1.7F, 1.6F, 2.7F};
+  config.look = true;
+  touch_ui::Control aim;
+  aim.id = 1;
+  aim.icon = "target";
+  aim.actions = 1U;
+  aim.spot = touch_ui::Spot{Anchor::bottom_right, 0.7F, 3.2F, 1.0F};
+  aim.look = true;
+  aim.latch = true;
+  config.controls = {aim};
+  std::uint32_t held = 0;
+  touch_ui::Point stick;
+  touch_ui::Point looked;
+  touch_ui::Controls controls(config, [&](std::uint32_t action, bool down) {
+    held = down ? held | action : held & ~action;
+  });
+  controls.set_stick_sink([&](touch_ui::Point deflection) {
+    stick = deflection;
+  });
+  controls.set_look_sink([&](touch_ui::Point drag) {
+    looked = {looked.x + drag.x, looked.y + drag.y};
+  });
+  controls.set_geometry(phone_landscape());
+
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 1, 300.0F, 800.0F, 0));
+  check(stick.x == 0.0F && stick.y == 0.0F, "the stick is centred where the finger lands");
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_MOTION, 1, 1300.0F, 800.0F, 10));
+  check(stick.x == 1.0F && stick.y == 0.0F, "a far push is a full one");
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 2, 1500.0F, 300.0F, 20));
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_MOTION, 2, 1500.0F, 408.0F, 30));
+  check(looked.y > 0.099F && looked.y < 0.101F && looked.x == 0.0F, "a drag in the open looks");
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_UP, 2, 1500.0F, 408.0F, 40));
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_UP, 1, 1300.0F, 800.0F, 50));
+  check(stick.x == 0.0F, "the stick centres when let go");
+
+  const touch_ui::Rect at = controls.layout().visuals.front().bounds;
+  const float x = (at.left + at.right) * 0.5F;
+  const float y = (at.top + at.bottom) * 0.5F;
+  const auto press = [&](std::uint64_t from, std::uint64_t to) {
+    controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 3, x, y, from));
+    const bool down = held != 0U;
+    controls.handle_event(finger_at(SDL_EVENT_FINGER_UP, 3, x, y, to));
+    return down;
+  };
+  check(press(100, 200) && held == 1U, "a tap latches");
+  press(300, 400);
+  check(held == 0U, "the next tap lets go");
+  check(press(500, 1500) && held == 0U, "a hold lets go with the finger");
+
+  touch_ui::Control edited;
+  controls.begin_edit([&](const touch_ui::Control &control) {
+    edited = control;
+  });
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 4, x, y, 2000));
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_MOTION, 4, 1300.0F, 300.0F, 2100));
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_UP, 4, 1300.0F, 300.0F, 2200));
+  const touch_ui::Rect moved = controls.layout().visuals.front().bounds;
+  check(held == 0U && edited.id == 1U &&
+            std::abs((moved.left + moved.right) * 0.5F - 1300.0F) < 1.0F &&
+            std::abs((moved.top + moved.bottom) * 0.5F - 300.0F) < 1.0F,
+        "a control goes where it is dragged");
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 5, 1300.0F, 300.0F, 2300));
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_UP, 5, 1300.0F, 300.0F, 2400));
+  check(edited.hidden, "a tap takes it off");
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 6, 1200.0F, 100.0F, 2500));
+  check(!controls.editing(), "the check mark ends arranging");
+  controls.handle_event(finger_at(SDL_EVENT_FINGER_DOWN, 7, 1300.0F, 300.0F, 2600));
+  check(held == 0U, "a control taken off answers nothing");
+}
+
 int main() {
   if (!SDL_Init(SDL_INIT_VIDEO)) {
     std::fprintf(stderr, "SDL could not start: %s\n", SDL_GetError());
@@ -484,6 +568,7 @@ int main() {
   a_touch_outside_the_controls_is_not_a_game_click();
   a_full_controller_layout_does_not_overlap();
   the_controls_are_drawn_into_the_frame();
+  a_shooters_controls_stick_look_latch_and_move();
   SDL_Quit();
 
   if (g_failures == 0) {

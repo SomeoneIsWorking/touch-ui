@@ -53,6 +53,12 @@ controls.present(renderer);          // over the game frame, at output resolutio
 if (controls.handle_event(&event)) continue;
 ```
 
+A game made for sticks sets `Config::stick` (an analog stick that centres where the left thumb lands) and
+`Config::look` (a drag outside the controls turns the view), and takes them through `set_stick_sink` and
+`set_look_sink`. A `Control` with a `spot` sits where the title says; with `look` its finger also turns the view, and
+with `latch` a tap holds it until the next one. `begin_edit` lets the player drag the controls to new places and tap one off;
+the title saves what the sink gives it and passes it back in the next `Config`.
+
 A title that installs the overlay sets `SDL_HINT_TOUCH_MOUSE_EVENTS` to `0`: SDL
 otherwise synthesises a mouse click from every touch, and that click reaches the
 game no matter what the finger event did.

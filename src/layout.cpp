@@ -18,6 +18,11 @@ namespace {
 constexpr float kUnitFraction = 0.17F;
 constexpr float kMinUnit = 60.0F;
 constexpr float kMaxUnit = 170.0F;
+//: The ceiling for a surface of so many pixels that kMaxUnit would be a speck.
+constexpr float kMaxUnitFraction = 0.13F;
+//: A finger starts the stick in this part of the surface, from its lower left corner.
+constexpr float kStickAreaWidth = 0.42F;
+constexpr float kStickAreaHeight = 0.72F;
 constexpr float kPauseScale = 0.9F;
 //: The first shoulder sits this many units below the second.
 constexpr float kShoulderStep = 1.05F;
@@ -85,6 +90,17 @@ ActionSlot action_slot(Placement placement) {
   }
 }
 
+// `spot` inside the thumb margin `inner`, kept on it whole.
+Rect rect_of(const Spot &spot, const Rect &inner, float unit) {
+  const float size = spot.size * unit;
+  const bool left = spot.anchor == Anchor::bottom_left || spot.anchor == Anchor::top_left;
+  const bool top = spot.anchor == Anchor::top_left || spot.anchor == Anchor::top_right;
+  const float x = (left ? inner.left + spot.x * unit : inner.right - spot.x * unit) - size * 0.5F;
+  const float y = (top ? inner.top + spot.y * unit : inner.bottom - spot.y * unit) - size * 0.5F;
+  return rect_at(std::clamp(x, inner.left, std::max(inner.left, inner.right - size)),
+                 std::clamp(y, inner.top, std::max(inner.top, inner.bottom - size)), size);
+}
+
 bool is_action(Placement placement) {
   return placement == Placement::action_primary || placement == Placement::action_secondary ||
          placement == Placement::action_tertiary || placement == Placement::action_quaternary;
@@ -108,14 +124,24 @@ Layout make_layout(const Config &config, const Geometry &geometry) {
   safe.bottom = std::clamp(safe.bottom, safe.top, surface_height);
   const float safe_width = std::max(1.0F, safe.width());
   const float safe_height = std::max(1.0F, safe.height());
-  layout.unit = std::clamp(std::min(safe_width, safe_height) * kUnitFraction, kMinUnit, kMaxUnit);
+  const float shorter = std::min(safe_width, safe_height);
+  layout.unit = std::clamp(shorter * kUnitFraction, kMinUnit,
+                           std::max(kMaxUnit, shorter * kMaxUnitFraction)) *
+                std::max(0.1F, config.scale);
   const float unit = layout.unit;
   const float edge = std::max(16.0F, unit * std::max(0.0F, config.edge_fraction));
+
+  const Rect inner{safe.left + edge, safe.top + edge, safe.right - edge, safe.bottom - edge};
+  if (config.stick) {
+    layout.stick = rect_of(*config.stick, inner, unit);
+    layout.stick_area = Rect{0.0F, surface_height * (1.0F - kStickAreaHeight),
+                             surface_width * kStickAreaWidth, surface_height};
+  }
 
   const auto actions_for = [&config](Placement placement) {
     std::uint32_t actions = 0;
     for (const Control &control : config.controls) {
-      if (control.placement == placement) {
+      if (!control.spot && control.placement == placement) {
         actions |= control.actions;
       }
     }
@@ -138,7 +164,7 @@ Layout make_layout(const Config &config, const Geometry &geometry) {
      * gets an id of its own. */
     const Control *owning = nullptr;
     for (const Control &control : config.controls) {
-      if (control.placement == cell.placement) {
+      if (!control.spot && control.placement == cell.placement) {
         owning = &control;
       }
     }
@@ -156,6 +182,13 @@ Layout make_layout(const Config &config, const Geometry &geometry) {
   const float buttons_top = safe.bottom - edge - unit * 2.65F;
   for (const Control &control : config.controls) {
     Rect bounds{};
+    if (control.spot) {
+      bounds = rect_of(*control.spot, inner, unit);
+      layout.zones.push_back(Zone{control.id, bounds, control.actions, false});
+      layout.visuals.push_back(
+          Visual{control.id, bounds, control.icon, control.disc, control.actions, control.hidden});
+      continue;
+    }
     if (is_direction(control.placement)) {
       // The arrow art is centred in the cell that names this placement; the cell
       // itself is already a hit region from the pass above.
@@ -206,7 +239,7 @@ Layout make_layout(const Config &config, const Geometry &geometry) {
     }
     layout.zones.push_back(Zone{control.id, bounds, control.actions, false});
     layout.visuals.push_back(
-        Visual{control.id, bounds, control.icon, control.disc, control.actions});
+        Visual{control.id, bounds, control.icon, control.disc, control.actions, control.hidden});
   }
 
   return layout;
